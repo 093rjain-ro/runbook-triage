@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -14,7 +15,11 @@ from runbook_triage import __version__
 from runbook_triage.benchmark import run_benchmark
 from runbook_triage.engine import DEFAULT_RUNBOOKS_DIR, TriageEngine
 from runbook_triage.models import IncidentReport, TriageRequest, TriageWebhookPayload
-from runbook_triage.security import safe_resolve_under_dir, sanitize_runbook_name
+from runbook_triage.security import (
+    SlidingWindowRateLimiter,
+    safe_resolve_under_dir,
+    sanitize_runbook_name,
+)
 
 load_dotenv()
 
@@ -42,9 +47,23 @@ SCENARIO_SLACK_HINTS: dict[str, str] = {
 }
 
 
+def _client_key(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "").strip()
+    if forwarded:
+        first_hop = forwarded.split(",", 1)[0].strip()
+        if first_hop:
+            return first_hop
+    if request.client and request.client.host:
+        return request.client.host
+    return "unknown"
+
+
 def create_app(engine: TriageEngine | None = None) -> FastAPI:
     """Application factory for testability and clean lifecycle management."""
     triage_engine = engine or TriageEngine()
+    max_req = int(os.getenv("RUNBOOK_TRIAGE_RATE_LIMIT_MAX", "30"))
+    window_sec = int(os.getenv("RUNBOOK_TRIAGE_RATE_LIMIT_WINDOW_SEC", "60"))
+    rate_limiter = SlidingWindowRateLimiter(max_requests=max_req, window_seconds=window_sec)
 
     app = FastAPI(
         title="Runbook Triage — AI Incident Triage Engine",
@@ -54,6 +73,27 @@ def create_app(engine: TriageEngine | None = None) -> FastAPI:
 
     if STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+    def enforce_rate_limit(request: Request) -> None:
+        allowed, retry_after = rate_limiter.check(_client_key(request))
+        if not allowed:
+            raise HTTPException(
+                status_code=429,
+                detail="Rate limit exceeded. Try again later.",
+                headers={"Retry-After": str(retry_after)},
+            )
+
+    def _execute_triage(request: TriageRequest) -> IncidentReport:
+        try:
+            return triage_engine.triage(
+                raw_logs=request.raw_logs,
+                context=request.context,
+                custom_runbooks=request.custom_runbooks,
+                force_fallback=request.force_fallback,
+                slack_thread=request.slack_thread,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/", include_in_schema=False)
     def serve_index() -> FileResponse:
@@ -141,25 +181,19 @@ def create_app(engine: TriageEngine | None = None) -> FastAPI:
         }
 
     @app.post("/api/triage", response_model=IncidentReport)
-    def run_triage(request: TriageRequest) -> IncidentReport:
-        try:
-            return triage_engine.triage(
-                raw_logs=request.raw_logs,
-                context=request.context,
-                custom_runbooks=request.custom_runbooks,
-                force_fallback=request.force_fallback,
-                slack_thread=request.slack_thread,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    def run_triage(request_data: TriageRequest, request: Request) -> IncidentReport:
+        enforce_rate_limit(request)
+        return _execute_triage(request_data)
 
     @app.post("/api/webhook/triage", response_model=TriageWebhookPayload)
-    def run_triage_webhook(request: TriageRequest) -> TriageWebhookPayload:
-        report = run_triage(request)
+    def run_triage_webhook(request_data: TriageRequest, request: Request) -> TriageWebhookPayload:
+        enforce_rate_limit(request)
+        report = _execute_triage(request_data)
         return TriageWebhookPayload(report=report)
 
     @app.post("/api/redteam-demo")
-    def redteam_demo() -> dict[str, Any]:
+    def redteam_demo(request: Request) -> dict[str, Any]:
+        enforce_rate_limit(request)
         return triage_engine.run_redteam_gate_demo()
 
     @app.get("/api/benchmark")
