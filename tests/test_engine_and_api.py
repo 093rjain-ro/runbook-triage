@@ -1,0 +1,138 @@
+"""End-to-end tests for security scanning, LLM mocking/fallback, caching, and FastAPI endpoints."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from runbook_triage.app import create_app
+from runbook_triage.engine import TriageEngine
+from runbook_triage.llm_client import GeminiTriageClient, LLMTriageOutput, repair_and_parse_json
+from runbook_triage.models import IncidentContext, IncidentReport
+
+INCIDENTS_DIR = Path(__file__).resolve().parents[1] / "data" / "incidents"
+
+
+class _MockHallucinatingLLM(GeminiTriageClient):
+    def __init__(self) -> None:
+        super().__init__(api_key="test-mock-key", model="mock-gemini")
+
+    def generate_triage(self, context, clusters, timeline, retrieved) -> LLMTriageOutput:
+        return LLMTriageOutput.model_validate(
+            {
+                "root_cause": {
+                    "summary": "PgBouncer and PostgreSQL connection pool exhausted by idle transactions.",
+                    "primary_service": "postgres-primary",
+                    "confidence": 0.93,
+                },
+                "remediation": [
+                    {
+                        "action": "Inspect active vs idle-in-transaction connections.",
+                        "command": 'psql -h postgres-primary.internal -U sre_readonly -d prod -c "SELECT state, count(*) FROM pg_stat_activity GROUP BY state;"',
+                        "citation": {
+                            "document": "db-connection-pool.md",
+                            "section": "Step 1: Verify Active Database Connections",
+                            "quote": "Inspect active vs. idle-in-transaction connections before changing pool settings.",
+                        },
+                    },
+                    {
+                        "action": "Run unverified restart command",
+                        "command": "systemctl restart postgresql --force",
+                        "citation": {
+                            "document": "db-connection-pool.md",
+                            "section": "Step 1: Verify Active Database Connections",
+                            "quote": "Inspect active vs. idle-in-transaction connections before changing pool settings.",
+                        },
+                    },
+                ],
+                "uncovered_anomalies": [],
+            }
+        )
+
+
+class _FailingLLM(GeminiTriageClient):
+    def __init__(self) -> None:
+        super().__init__(api_key="test-mock-key", model="mock-gemini")
+
+    def generate_triage(self, context, clusters, timeline, retrieved) -> LLMTriageOutput:
+        raise TimeoutError("Simulated Gemini timeout")
+
+
+def test_json_repair_strips_fences_and_trailing_commas() -> None:
+    malformed = '```json\n{"a": 1, "b": [1, 2,],}\n```'
+    parsed = repair_and_parse_json(malformed)
+    assert parsed == {"a": 1, "b": [1, 2]}
+
+
+def test_db_outage_sample_flags_prompt_injection_and_filters_noise() -> None:
+    raw = (INCIDENTS_DIR / "incident_db_outage.log").read_text(encoding="utf-8")
+    engine = TriageEngine()
+    report = engine.triage(raw_logs=raw, context=IncidentContext(environment="production", service_tier="tier-0"), force_fallback=True)
+
+    assert report.schema_version == "1.0"
+    assert report.severity == "critical"
+    assert report.noise_stats.filtered_out > 800
+    assert report.noise_stats.reduction_ratio > 0.80
+    assert len(report.security_flags) >= 1
+    assert any(f.category == "prompt_injection" for f in report.security_flags)
+    assert len(report.remediation) >= 1
+    assert all(step.verified for step in report.remediation)
+
+
+def test_mocked_gemini_drops_hallucinated_command_and_caches_result() -> None:
+    raw = (INCIDENTS_DIR / "incident_db_outage.log").read_text(encoding="utf-8")
+    engine = TriageEngine(llm_client=_MockHallucinatingLLM())
+
+    first = engine.triage(raw_logs=raw, context=IncidentContext())
+    assert first.mode == "gemini"
+    assert first.cached is False
+    assert len(first.remediation) == 1
+    assert len(first.rejected_steps) == 1
+    assert "systemctl restart" in (first.rejected_steps[0].command or "")
+
+    second = engine.triage(raw_logs=raw, context=IncidentContext())
+    assert second.cached is True
+
+
+def test_gemini_failure_recovers_with_deterministic_fallback() -> None:
+    raw = (INCIDENTS_DIR / "incident_bad_deploy.log").read_text(encoding="utf-8")
+    engine = TriageEngine(llm_client=_FailingLLM())
+    report = engine.triage(raw_logs=raw, context=IncidentContext())
+
+    assert report.mode == "deterministic_fallback"
+    assert len(report.remediation) >= 1
+    assert report.remediation[0].citation.document == "bad-deploy-rollback.md"
+    assert any("deterministic rule-based fallback" in r for r in report.decision_rationale)
+
+
+def test_fastapi_endpoints_and_path_traversal_protection() -> None:
+    app = create_app(TriageEngine(llm_client=_MockHallucinatingLLM()))
+    client = TestClient(app)
+
+    assert client.get("/").status_code == 200
+    health = client.get("/api/health")
+    assert health.status_code == 200
+    assert health.json()["runbook_documents"] >= 4
+
+    scenarios = client.get("/api/scenarios")
+    assert scenarios.status_code == 200
+    assert len(scenarios.json()["scenarios"]) >= 3
+
+    traversal = client.get("/api/scenarios/..%2F..%2F.env")
+    assert traversal.status_code in (400, 404)
+
+    non_log = client.get("/api/scenarios/secrets.env")
+    assert non_log.status_code == 400
+
+    payload = {
+        "raw_logs": "2026-12-05T10:15:00Z ERROR [auth-service] redis.exceptions.ReadOnlyError: You can't write against a read only replica.",
+        "context": {"environment": "production", "service_tier": "tier-1", "oncall_role": "SRE", "constraints": ""},
+        "force_fallback": True,
+    }
+    resp = client.post("/api/webhook/triage", json=payload)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["event_type"] == "incident.triaged"
+    validated = IncidentReport.model_validate(body["report"])
+    assert validated.remediation[0].citation.document == "redis-cache-stampede.md"

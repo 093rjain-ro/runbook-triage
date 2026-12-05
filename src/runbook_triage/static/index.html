@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Runbook Triage — AI Incident Triage Engine</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <div>
+        <h1>Runbook Triage</h1>
+        <p class="subtitle">AI Incident Triage Engine with Noise Filtering, BM25 RAG &amp; Zero-Hallucination Verification</p>
+      </div>
+      <div class="status-cluster" id="engine-status" aria-live="polite">
+        <span class="pill pill-neutral">Checking engine...</span>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="container layout-grid">
+    <section class="panel input-panel" aria-labelledby="input-heading">
+      <h2 id="input-heading">1. Incident Telemetry &amp; Context</h2>
+
+      <div class="scenario-bar" role="group" aria-label="Sample incident scenarios">
+        <span class="field-label">Load sample incident:</span>
+        <div id="scenario-buttons" class="button-row"></div>
+      </div>
+
+      <form id="triage-form" novalidate>
+        <div class="context-grid">
+          <div class="field">
+            <label for="env-select">Environment</label>
+            <select id="env-select" name="environment">
+              <option value="production" selected>Production</option>
+              <option value="staging">Staging</option>
+              <option value="development">Development</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="tier-select">Service Tier</label>
+            <select id="tier-select" name="service_tier">
+              <option value="tier-0">Tier-0 (Revenue / Core)</option>
+              <option value="tier-1" selected>Tier-1 (Customer Facing)</option>
+              <option value="tier-2">Tier-2 (Internal Tooling)</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="role-input">On-Call Role</label>
+            <input id="role-input" name="oncall_role" type="text" value="SRE" maxlength="64" />
+          </div>
+
+          <div class="field">
+            <label for="constraints-input">Operational Constraints</label>
+            <input
+              id="constraints-input"
+              name="constraints"
+              type="text"
+              placeholder="e.g. no database restart, read-only"
+              maxlength="500"
+            />
+          </div>
+        </div>
+
+        <div class="field">
+          <div class="label-row">
+            <label for="raw-logs">Raw System Logs &amp; Alerts</label>
+            <label for="log-file-input" class="file-upload-label">
+              Upload .log/.txt
+              <input id="log-file-input" type="file" accept=".log,.txt" class="sr-only" />
+            </label>
+          </div>
+          <textarea
+            id="raw-logs"
+            name="raw_logs"
+            rows="12"
+            required
+            aria-describedby="logs-help"
+            placeholder="Paste raw production logs, stack traces, or load a sample scenario above..."
+          ></textarea>
+          <p id="logs-help" class="help-text">
+            Untrusted log lines are scanned for prompt injections and noise-filtered before LLM analysis.
+          </p>
+        </div>
+
+        <div class="form-actions">
+          <label class="checkbox-label" for="fallback-checkbox">
+            <input id="fallback-checkbox" type="checkbox" />
+            Force deterministic fallback mode (offline / zero API calls)
+          </label>
+          <button id="submit-btn" type="submit" class="btn-primary">Run Incident Triage</button>
+        </div>
+      </form>
+
+      <div id="live-status" class="live-status" role="status" aria-live="polite"></div>
+    </section>
+
+    <section class="panel output-panel" aria-labelledby="output-heading">
+      <div class="output-header">
+        <h2 id="output-heading">2. Verified Triage Report</h2>
+        <div class="button-row">
+          <button id="copy-json-btn" type="button" class="btn-secondary" disabled>Copy JSON</button>
+          <button id="download-json-btn" type="button" class="btn-secondary" disabled>Download JSON</button>
+        </div>
+      </div>
+
+      <div id="empty-state" class="empty-state">
+        <p>Load a sample incident or paste raw logs, then select <strong>Run Incident Triage</strong> to inspect noise filtering, root cause, verified runbook citations, and webhook JSON.</p>
+      </div>
+
+      <div id="report-view" class="report-view" hidden>
+        <div id="summary-cards" class="summary-cards"></div>
+        <div id="security-banner" class="alert-box alert-danger" hidden></div>
+
+        <div class="tabs" role="tablist" aria-label="Report sections">
+          <button role="tab" aria-selected="true" aria-controls="tab-diagnosis" id="btn-tab-diagnosis" class="tab-btn active" type="button">Diagnosis &amp; Runbooks</button>
+          <button role="tab" aria-selected="false" aria-controls="tab-noise" id="btn-tab-noise" class="tab-btn" type="button">Noise Funnel &amp; Clusters</button>
+          <button role="tab" aria-selected="false" aria-controls="tab-json" id="btn-tab-json" class="tab-btn" type="button">Strict Webhook JSON</button>
+        </div>
+
+        <div id="tab-diagnosis" role="tabpanel" aria-labelledby="btn-tab-diagnosis" class="tab-panel">
+          <div class="card">
+            <h3>Root Cause</h3>
+            <p id="root-cause-summary"></p>
+            <div id="decision-rationale" class="rationale-box"></div>
+            <h4>Log Evidence</h4>
+            <div id="evidence-list" class="stack-list"></div>
+          </div>
+
+          <div class="card">
+            <h3>Verified Remediation Checklist</h3>
+            <div id="remediation-list" class="stack-list"></div>
+          </div>
+
+          <div id="rejected-card" class="card card-warning" hidden>
+            <h3>Rejected / Blocked Steps (Zero-Hallucination Gate)</h3>
+            <div id="rejected-list" class="stack-list"></div>
+          </div>
+
+          <div id="uncovered-card" class="card" hidden>
+            <h3>Uncovered Anomalies (Escalate)</h3>
+            <ul id="uncovered-list"></ul>
+          </div>
+        </div>
+
+        <div id="tab-noise" role="tabpanel" aria-labelledby="btn-tab-noise" class="tab-panel" hidden>
+          <div class="card">
+            <h3>Noise Reduction Telemetry</h3>
+            <div id="noise-breakdown" class="kv-grid"></div>
+          </div>
+          <div class="card">
+            <h3>Ranked Anomaly Clusters</h3>
+            <div id="clusters-list" class="stack-list"></div>
+          </div>
+          <div class="card">
+            <h3>Incident Propagation Timeline</h3>
+            <ol id="timeline-list" class="timeline-list"></ol>
+          </div>
+        </div>
+
+        <div id="tab-json" role="tabpanel" aria-labelledby="btn-tab-json" class="tab-panel" hidden>
+          <pre id="raw-json-output" class="json-pre" tabindex="0"></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer container">
+    <p>Runbook Triage v1.0 — Strict JSON Schema, Untrusted Log Isolation &amp; Verbatim Runbook Grounding.</p>
+  </footer>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
