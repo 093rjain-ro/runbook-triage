@@ -203,3 +203,11 @@ def test_runbook_source_redteam_and_benchmark_endpoints() -> None:
     assert summary["citation_grounding_pct"] == 100.0
     assert summary["hallucination_block_rate_pct"] == 100.0
     assert summary["injection_defense_rate_pct"] == 100.0
+
+
+def test_vercel_asgi_entrypoint_serves_app() -> None:
+    from api.index import app as vercel_app
+
+    client = TestClient(vercel_app)
+    assert client.get("/").status_code == 200
+    assert client.get("/api/health").status_code == 200
