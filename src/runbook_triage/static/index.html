@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
   <title>Runbook Triage — AI Incident Triage Engine</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -26,7 +27,7 @@
       <h2 id="input-heading">1. Incident Telemetry &amp; Context</h2>
 
       <div class="scenario-bar" role="group" aria-label="Sample incident scenarios">
-        <span class="field-label">Load sample incident:</span>
+        <span class="field-label">Load sample incident (populates logs + Slack thread):</span>
         <div id="scenario-buttons" class="button-row"></div>
       </div>
 
@@ -78,7 +79,7 @@
           <textarea
             id="raw-logs"
             name="raw_logs"
-            rows="12"
+            rows="9"
             required
             aria-describedby="logs-help"
             placeholder="Paste raw production logs, stack traces, or load a sample scenario above..."
@@ -88,12 +89,50 @@
           </p>
         </div>
 
+        <div class="field field-spaced">
+          <label for="slack-thread">Slack / On-Call Incident Thread (Optional)</label>
+          <textarea
+            id="slack-thread"
+            name="slack_thread"
+            rows="3"
+            placeholder="[10:28:15Z] @alice: Seeing 503 spikes right after deploy v42..."
+          ></textarea>
+        </div>
+
+        <div class="field field-spaced">
+          <div class="label-row">
+            <label for="custom-runbook-text">Custom Markdown Runbook Override (Optional)</label>
+            <label for="runbook-file-input" class="file-upload-label">
+              Upload .md
+              <input id="runbook-file-input" type="file" accept=".md,.markdown" class="sr-only" />
+            </label>
+          </div>
+          <div class="custom-rb-row">
+            <input
+              id="custom-runbook-name"
+              type="text"
+              value="custom-runbook.md"
+              aria-label="Custom runbook filename"
+              maxlength="64"
+            />
+            <button id="clear-custom-rb-btn" type="button" class="btn-secondary">Clear</button>
+          </div>
+          <textarea
+            id="custom-runbook-text"
+            rows="3"
+            placeholder="# Custom Runbook&#10;## Step 1: Check Service&#10;```bash&#10;kubectl get pods&#10;```"
+          ></textarea>
+        </div>
+
         <div class="form-actions">
           <label class="checkbox-label" for="fallback-checkbox">
             <input id="fallback-checkbox" type="checkbox" />
             Force deterministic fallback mode (offline / zero API calls)
           </label>
-          <button id="submit-btn" type="submit" class="btn-primary">Run Incident Triage</button>
+          <div class="button-row">
+            <button id="redteam-btn" type="button" class="btn-secondary">Test Hallucination Gate</button>
+            <button id="submit-btn" type="submit" class="btn-primary">Run Incident Triage</button>
+          </div>
         </div>
       </form>
 
@@ -104,13 +143,31 @@
       <div class="output-header">
         <h2 id="output-heading">2. Verified Triage Report</h2>
         <div class="button-row">
+          <button id="run-benchmark-btn" type="button" class="btn-secondary">Run Eval Benchmark</button>
           <button id="copy-json-btn" type="button" class="btn-secondary" disabled>Copy JSON</button>
           <button id="download-json-btn" type="button" class="btn-secondary" disabled>Download JSON</button>
         </div>
       </div>
 
       <div id="empty-state" class="empty-state">
-        <p>Load a sample incident or paste raw logs, then select <strong>Run Incident Triage</strong> to inspect noise filtering, root cause, verified runbook citations, and webhook JSON.</p>
+        <p>Load a sample incident or paste raw logs, then select <strong>Run Incident Triage</strong> to inspect noise filtering, root cause, clickable runbook citations, and webhook JSON. Or run <strong>Test Hallucination Gate</strong> / <strong>Run Eval Benchmark</strong> to audit safety &amp; efficiency.</p>
+      </div>
+
+      <div id="redteam-panel" class="card card-warning" hidden>
+        <div class="output-header">
+          <h3>Adversarial Red-Team &amp; Hallucination Gate Audit</h3>
+          <button id="close-redteam-btn" type="button" class="btn-secondary">Dismiss</button>
+        </div>
+        <div id="redteam-content" class="stack-list"></div>
+      </div>
+
+      <div id="benchmark-panel" class="card" hidden>
+        <div class="output-header">
+          <h3>Automated Evaluation &amp; Efficiency Scorecard</h3>
+          <button id="close-benchmark-btn" type="button" class="btn-secondary">Dismiss</button>
+        </div>
+        <div id="benchmark-summary" class="summary-cards"></div>
+        <div id="benchmark-table-wrap" class="table-wrap"></div>
       </div>
 
       <div id="report-view" class="report-view" hidden>
@@ -119,8 +176,8 @@
 
         <div class="tabs" role="tablist" aria-label="Report sections">
           <button role="tab" aria-selected="true" aria-controls="tab-diagnosis" id="btn-tab-diagnosis" class="tab-btn active" type="button">Diagnosis &amp; Runbooks</button>
-          <button role="tab" aria-selected="false" aria-controls="tab-noise" id="btn-tab-noise" class="tab-btn" type="button">Noise Funnel &amp; Clusters</button>
-          <button role="tab" aria-selected="false" aria-controls="tab-json" id="btn-tab-json" class="tab-btn" type="button">Strict Webhook JSON</button>
+          <button role="tab" aria-selected="false" aria-controls="tab-noise" id="btn-tab-noise" class="tab-btn" type="button">Noise Funnel &amp; Timeline</button>
+          <button role="tab" aria-selected="false" aria-controls="tab-json" id="btn-tab-json" class="tab-btn" type="button">Webhook &amp; JSON</button>
         </div>
 
         <div id="tab-diagnosis" role="tabpanel" aria-labelledby="btn-tab-diagnosis" class="tab-panel">
@@ -133,7 +190,7 @@
           </div>
 
           <div class="card">
-            <h3>Verified Remediation Checklist</h3>
+            <h3>Verified Remediation Checklist (Click any source to inspect runbook)</h3>
             <div id="remediation-list" class="stack-list"></div>
           </div>
 
@@ -150,7 +207,7 @@
 
         <div id="tab-noise" role="tabpanel" aria-labelledby="btn-tab-noise" class="tab-panel" hidden>
           <div class="card">
-            <h3>Noise Reduction Telemetry</h3>
+            <h3>Noise &amp; Token-Payload Efficiency</h3>
             <div id="noise-breakdown" class="kv-grid"></div>
           </div>
           <div class="card">
@@ -158,20 +215,42 @@
             <div id="clusters-list" class="stack-list"></div>
           </div>
           <div class="card">
-            <h3>Incident Propagation Timeline</h3>
+            <h3>Correlated Timeline (Logs + Slack)</h3>
             <ol id="timeline-list" class="timeline-list"></ol>
           </div>
         </div>
 
         <div id="tab-json" role="tabpanel" aria-labelledby="btn-tab-json" class="tab-panel" hidden>
+          <div class="webhook-toolbar">
+            <div class="field">
+              <label for="webhook-format-select">Webhook Payload Target</label>
+              <select id="webhook-format-select">
+                <option value="generic" selected>Generic Webhook (TriageWebhookPayload v1.0)</option>
+                <option value="slack">Slack Block Kit Webhook</option>
+                <option value="pagerduty">PagerDuty Events v2</option>
+                <option value="raw">Raw IncidentReport v1.0</option>
+              </select>
+            </div>
+            <button id="simulate-webhook-btn" type="button" class="btn-secondary">Simulate Webhook Dispatch</button>
+          </div>
+          <div id="webhook-dispatch-status" class="help-text" aria-live="polite"></div>
           <pre id="raw-json-output" class="json-pre" tabindex="0"></pre>
         </div>
       </div>
     </section>
   </main>
 
+  <dialog id="runbook-modal" class="runbook-modal" aria-labelledby="modal-title">
+    <div class="modal-header">
+      <h3 id="modal-title">Runbook Source</h3>
+      <button id="close-modal-btn" type="button" class="btn-secondary">Close (Esc)</button>
+    </div>
+    <p id="modal-subtitle" class="help-text"></p>
+    <div id="modal-lines" class="runbook-lines"></div>
+  </dialog>
+
   <footer class="site-footer container">
-    <p>Runbook Triage v1.0 — Strict JSON Schema, Untrusted Log Isolation &amp; Verbatim Runbook Grounding.</p>
+    <p>Runbook Triage v1.0 — Strict JSON Schema, Slack + Log Correlation, Untrusted Data Isolation &amp; Verbatim Runbook Grounding.</p>
   </footer>
 
   <script src="/static/app.js"></script>

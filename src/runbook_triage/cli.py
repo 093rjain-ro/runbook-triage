@@ -20,6 +20,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tier", dest="service_tier", choices=["tier-0", "tier-1", "tier-2"], default="tier-1")
     parser.add_argument("--role", dest="oncall_role", default="SRE")
     parser.add_argument("--constraints", default="")
+    parser.add_argument("--slack", type=Path, default=None, help="Optional Slack thread text file")
     parser.add_argument("--fallback", action="store_true", help="Force deterministic fallback without calling Gemini")
     args = parser.parse_args(argv)
 
@@ -28,6 +29,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     raw_logs = args.log_file.read_text(encoding="utf-8")
+    slack_text = args.slack.read_text(encoding="utf-8") if args.slack and args.slack.exists() else ""
     context = IncidentContext(
         environment=args.environment,
         service_tier=args.service_tier,
@@ -35,7 +37,7 @@ def main(argv: list[str] | None = None) -> int:
         constraints=args.constraints,
     )
     engine = TriageEngine()
-    report = engine.triage(raw_logs=raw_logs, context=context, force_fallback=args.fallback)
+    report = engine.triage(raw_logs=raw_logs, context=context, force_fallback=args.fallback, slack_thread=slack_text)
     print(report.model_dump_json(indent=2))
     return 0
 

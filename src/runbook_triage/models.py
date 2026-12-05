@@ -99,6 +99,16 @@ class TimelineEvent(BaseModel):
     level: str
     event: str
     cluster_id: str
+    source: Literal["log", "slack"] = "log"
+
+
+class EfficiencyMetrics(BaseModel):
+    """Payload-reduction and latency telemetry proving resource efficiency."""
+
+    raw_bytes: int = Field(ge=0)
+    filtered_payload_bytes: int = Field(ge=0)
+    payload_reduction_ratio: float = Field(ge=0.0, le=1.0)
+    processing_time_ms: float = Field(ge=0.0)
 
 
 class RunbookChunk(BaseModel):
@@ -180,6 +190,15 @@ class IncidentReport(BaseModel):
     rejected_steps: list[RejectedStep] = Field(default_factory=list)
     uncovered_anomalies: list[str] = Field(default_factory=list)
     security_flags: list[SecurityFlag] = Field(default_factory=list)
+    slack_signals: list[str] = Field(default_factory=list)
+    efficiency: EfficiencyMetrics = Field(
+        default_factory=lambda: EfficiencyMetrics(
+            raw_bytes=0,
+            filtered_payload_bytes=0,
+            payload_reduction_ratio=0.0,
+            processing_time_ms=0.0,
+        )
+    )
     cached: bool = False
 
 
@@ -187,6 +206,11 @@ class TriageRequest(BaseModel):
     """API request payload for incident triage."""
 
     raw_logs: str = Field(..., min_length=1, max_length=1_500_000)
+    slack_thread: str = Field(
+        default="",
+        max_length=100_000,
+        description="Optional Slack / on-call chat thread to correlate with system logs.",
+    )
     context: IncidentContext = Field(default_factory=IncidentContext)
     custom_runbooks: dict[str, str] | None = Field(
         default=None,

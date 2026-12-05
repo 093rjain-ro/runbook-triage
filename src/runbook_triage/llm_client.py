@@ -76,6 +76,7 @@ class GeminiTriageClient:
         clusters: list[AnomalyCluster],
         timeline: list[TimelineEvent],
         retrieved: list[RetrievedChunk],
+        slack_signals: list[str] | None = None,
     ) -> LLMTriageOutput:
         """Call Gemini and validate structured JSON output with one repair pass."""
         if not self.is_configured:
@@ -85,7 +86,9 @@ class GeminiTriageClient:
         from google.genai import types
 
         client = genai.Client(api_key=self.api_key)
-        user_prompt = build_triage_user_prompt(context, clusters, timeline, retrieved)
+        user_prompt = build_triage_user_prompt(
+            context, clusters, timeline, retrieved, slack_signals=slack_signals
+        )
 
         config = types.GenerateContentConfig(
             system_instruction=TRIAGE_SYSTEM_PROMPT,

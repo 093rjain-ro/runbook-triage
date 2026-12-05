@@ -55,7 +55,7 @@ body {
 }
 
 .container {
-  max-width: 1360px;
+  max-width: 1380px;
   margin: 0 auto;
   padding: 1rem 1.25rem;
 }
@@ -102,7 +102,7 @@ h4 {
 
 .layout-grid {
   display: grid;
-  grid-template-columns: 1fr 1.2fr;
+  grid-template-columns: 1fr 1.25fr;
   gap: 1.25rem;
   align-items: start;
 }
@@ -158,6 +158,16 @@ h4 {
   gap: 0.3rem;
 }
 
+.field-spaced {
+  margin-top: 0.75rem;
+}
+
+.custom-rb-row {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 0.25rem;
+}
+
 label {
   font-size: 0.88rem;
   font-weight: 600;
@@ -184,14 +194,14 @@ textarea {
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 0.55rem 0.65rem;
+  padding: 0.5rem 0.65rem;
   font-family: inherit;
-  font-size: 0.92rem;
+  font-size: 0.9rem;
 }
 
 textarea {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   resize: vertical;
 }
 
@@ -222,10 +232,10 @@ textarea {
 button {
   cursor: pointer;
   font-family: inherit;
-  font-size: 0.9rem;
+  font-size: 0.88rem;
   font-weight: 600;
   border-radius: 6px;
-  padding: 0.5rem 0.9rem;
+  padding: 0.48rem 0.85rem;
   border: 1px solid transparent;
 }
 
@@ -246,6 +256,21 @@ button {
 
 .btn-secondary:hover:not(:disabled) {
   border-color: var(--accent);
+}
+
+.btn-link {
+  background: transparent;
+  color: var(--accent);
+  border: 1px solid var(--border);
+  padding: 0.3rem 0.6rem;
+  font-size: 0.8rem;
+  margin-top: 0.45rem;
+  text-align: left;
+}
+
+.btn-link:hover {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.1);
 }
 
 button:disabled {
@@ -279,7 +304,7 @@ button:disabled {
 
 .summary-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
   gap: 0.65rem;
   margin-bottom: 0.9rem;
 }
@@ -292,14 +317,14 @@ button:disabled {
 }
 
 .stat-label {
-  font-size: 0.75rem;
+  font-size: 0.74rem;
   color: var(--muted);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
 
 .stat-value {
-  font-size: 1.05rem;
+  font-size: 1.02rem;
   font-weight: 700;
   margin-top: 0.2rem;
 }
@@ -393,13 +418,6 @@ button:disabled {
   word-break: break-word;
 }
 
-.citation-tag {
-  display: inline-block;
-  margin-top: 0.4rem;
-  font-size: 0.78rem;
-  color: var(--accent);
-}
-
 .rationale-box ul {
   margin: 0.35rem 0 0 1.2rem;
   padding: 0;
@@ -409,7 +427,7 @@ button:disabled {
 
 .kv-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 0.5rem;
 }
 
@@ -420,6 +438,93 @@ button:disabled {
   flex-direction: column;
   gap: 0.45rem;
   font-size: 0.86rem;
+}
+
+.webhook-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 0.75rem;
+  margin-bottom: 0.6rem;
+}
+
+.webhook-toolbar .field {
+  flex: 1 1 260px;
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+.eval-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+
+.eval-table th,
+.eval-table td {
+  border: 1px solid var(--border);
+  padding: 0.45rem 0.55rem;
+  text-align: left;
+}
+
+.eval-table th {
+  background: var(--surface-alt);
+}
+
+.runbook-modal {
+  width: min(820px, 92vw);
+  max-height: 82vh;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  padding: 1rem;
+}
+
+.runbook-modal::backdrop {
+  background: rgba(2, 6, 23, 0.78);
+}
+
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+
+.runbook-lines {
+  margin-top: 0.75rem;
+  max-height: 60vh;
+  overflow-y: auto;
+  background: #020617;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.5rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8rem;
+}
+
+.rb-line {
+  display: flex;
+  gap: 0.75rem;
+  padding: 0.12rem 0.35rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.rb-line-num {
+  color: var(--muted);
+  min-width: 2.2rem;
+  text-align: right;
+  user-select: none;
+}
+
+.rb-line-highlight {
+  background: rgba(56, 189, 248, 0.2);
+  border-left: 3px solid var(--accent);
 }
 
 .site-footer {

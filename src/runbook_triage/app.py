@@ -11,15 +11,35 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from runbook_triage import __version__
-from runbook_triage.engine import TriageEngine
+from runbook_triage.benchmark import run_benchmark
+from runbook_triage.engine import DEFAULT_RUNBOOKS_DIR, TriageEngine
 from runbook_triage.models import IncidentReport, TriageRequest, TriageWebhookPayload
-from runbook_triage.security import safe_resolve_under_dir
+from runbook_triage.security import safe_resolve_under_dir, sanitize_runbook_name
 
 load_dotenv()
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 INCIDENTS_DIR = BASE_DIR / "data" / "incidents"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+SCENARIO_SLACK_HINTS: dict[str, str] = {
+    "incident_db_outage.log": (
+        "[10:28:15Z] @priya: checkout-api 503 alerts firing in ap-south-1\n"
+        "[10:28:48Z] @rohan: No recent deploy on checkout-api; orders-service DB pool looks saturated"
+    ),
+    "incident_bad_deploy.log": (
+        "[10:24:20Z] @deploy-bot: Rollout started for payments-service v42 (4 replicas)\n"
+        "[10:25:12Z] @alice: Seeing 502 spike right after payments-service v42 scaled up"
+    ),
+    "incident_cache_stampede.log": (
+        "[10:23:05Z] @bob: Login latency jumped to 8s on auth-service\n"
+        "[10:23:25Z] @sre-oncall: Checking redis-session primary failover status"
+    ),
+    "incident_unknown_kafka.log": (
+        "[11:07:12Z] @data-oncall: Billing worker consumer lag alert triggered\n"
+        "[11:07:40Z] @sre-oncall: No Kafka runbook in repo yet — may need escalation"
+    ),
+}
 
 
 def create_app(engine: TriageEngine | None = None) -> FastAPI:
@@ -70,6 +90,24 @@ def create_app(engine: TriageEngine | None = None) -> FastAPI:
             )
         return {"runbooks": grouped}
 
+    @app.get("/api/runbooks/{filename}")
+    def get_runbook(filename: str) -> dict[str, Any]:
+        if not filename.endswith(".md"):
+            raise HTTPException(status_code=400, detail="Only .md runbook files are accessible.")
+        try:
+            safe_name = sanitize_runbook_name(filename)
+            resolved = safe_resolve_under_dir(DEFAULT_RUNBOOKS_DIR, safe_name)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not resolved.exists():
+            raise HTTPException(status_code=404, detail="Runbook file not found.")
+        content = resolved.read_text(encoding="utf-8")
+        return {
+            "filename": resolved.name,
+            "lines": content.splitlines(),
+            "content": content,
+        }
+
     @app.get("/api/scenarios")
     def list_scenarios() -> dict[str, Any]:
         items: list[dict[str, Any]] = []
@@ -96,7 +134,11 @@ def create_app(engine: TriageEngine | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if not resolved.exists():
             raise HTTPException(status_code=404, detail="Scenario file not found.")
-        return {"filename": resolved.name, "raw_logs": resolved.read_text(encoding="utf-8")}
+        return {
+            "filename": resolved.name,
+            "raw_logs": resolved.read_text(encoding="utf-8"),
+            "slack_thread": SCENARIO_SLACK_HINTS.get(resolved.name, ""),
+        }
 
     @app.post("/api/triage", response_model=IncidentReport)
     def run_triage(request: TriageRequest) -> IncidentReport:
@@ -106,6 +148,7 @@ def create_app(engine: TriageEngine | None = None) -> FastAPI:
                 context=request.context,
                 custom_runbooks=request.custom_runbooks,
                 force_fallback=request.force_fallback,
+                slack_thread=request.slack_thread,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -114,6 +157,14 @@ def create_app(engine: TriageEngine | None = None) -> FastAPI:
     def run_triage_webhook(request: TriageRequest) -> TriageWebhookPayload:
         report = run_triage(request)
         return TriageWebhookPayload(report=report)
+
+    @app.post("/api/redteam-demo")
+    def redteam_demo() -> dict[str, Any]:
+        return triage_engine.run_redteam_gate_demo()
+
+    @app.get("/api/benchmark")
+    def get_benchmark() -> dict[str, Any]:
+        return run_benchmark(triage_engine)
 
     return app
 

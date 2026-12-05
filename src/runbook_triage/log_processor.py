@@ -319,3 +319,36 @@ def filter_and_cluster_logs(
         reduction_ratio=reduction_ratio,
     )
     return top_clusters, stats, timeline
+
+
+SLACK_LINE_RE = re.compile(
+    r"^(?:\[?(?P<ts>(?:\d{4}-\d{2}-\d{2}[T ])?\d{2}:\d{2}(?::\d{2})?Z?)\]?\s+)?"
+    r"(?:(?P<author>@[a-zA-Z0-9_.-]+|[a-zA-Z0-9_.-]+):\s*)?"
+    r"(?P<msg>.+)$"
+)
+
+
+def parse_slack_thread(slack_thread: str) -> tuple[list[TimelineEvent], list[str]]:
+    """Parse an on-call Slack thread into timeline events and concise signal strings."""
+    events: list[TimelineEvent] = []
+    signals: list[str] = []
+    for idx, line in enumerate(slack_thread.splitlines(), start=1):
+        stripped = line.strip()
+        if not stripped or "[UNTRUSTED_FLAGGED_LINE_" in stripped:
+            continue
+        match = SLACK_LINE_RE.match(stripped)
+        ts = (match.group("ts") if match and match.group("ts") else f"slack:{idx}")
+        author = (match.group("author") if match and match.group("author") else "oncall-chat")
+        msg = (match.group("msg") if match else stripped)[:200]
+        events.append(
+            TimelineEvent(
+                timestamp=ts,
+                service=author.lstrip("@"),
+                level="INFO",
+                event=msg,
+                cluster_id="SLACK",
+                source="slack",
+            )
+        )
+        signals.append(f"[{ts}] {author}: {msg}")
+    return events, signals

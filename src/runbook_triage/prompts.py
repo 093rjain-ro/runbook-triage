@@ -50,6 +50,7 @@ def build_triage_user_prompt(
     clusters: list[AnomalyCluster],
     timeline: list[TimelineEvent],
     retrieved: list[RetrievedChunk],
+    slack_signals: list[str] | None = None,
 ) -> str:
     """Construct the structured user prompt with explicit untrusted-data XML delimiters."""
     cluster_payload = [
@@ -77,7 +78,11 @@ def build_triage_user_prompt(
         for r in retrieved
     ]
 
-    log_json = escape_for_xml_data(json.dumps({"clusters": cluster_payload, "timeline": timeline_payload}, indent=2))
+    untrusted_obj: dict[str, object] = {"clusters": cluster_payload, "timeline": timeline_payload}
+    if slack_signals:
+        untrusted_obj["slack_thread_signals"] = slack_signals
+
+    log_json = escape_for_xml_data(json.dumps(untrusted_obj, indent=2))
     runbook_json = json.dumps(runbook_payload, indent=2)
 
     return (
