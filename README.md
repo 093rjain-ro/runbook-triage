@@ -87,7 +87,7 @@ runbook-triage/
 
 3. **Run the Web Console & API**:
    ```bash
-   uvicorn runbook_triage.app:app --app-dir src --reload --port 8000
+   python -m uvicorn runbook_triage.app:app --app-dir src --reload --port 8000
    ```
    Open `http://127.0.0.1:8000` in your browser. Load **Db Outage (1,012 lines)**, **Bad Deploy (671 lines)**, or **Cache Stampede (549 lines)** and click **Run Incident Triage**.
 
