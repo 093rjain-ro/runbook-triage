@@ -1,6 +1,7 @@
 # Runbook Triage — AI Incident Triage Engine
 
 **Chosen Vertical:** **#1 — AI Incident Triage Engine** (Site Reliability Engineering / DevOps)
+**Live Demo:** https://runbook-triage.vercel.app
 
 Runbook Triage is a production-minded incident triage assistant that ingests noisy raw system logs alongside markdown runbooks, deterministically filters background spam, retrieves matching runbook sections via pure-Python BM25 RAG, applies context-aware severity rules, invokes Gemini with strict JSON prompting, and enforces a **zero-hallucination citation and command verifier** before emitting a webhook-ready JSON report.
 
