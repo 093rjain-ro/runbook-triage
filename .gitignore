@@ -16,5 +16,6 @@ node_modules/
 dist/
 build/
 *.log
+!data/incidents/*.log
 .DS_Store
 Thumbs.db
